@@ -11,6 +11,7 @@ Navigate to the **Configuration** tab in the Polyglot dashboard for this node se
 | **`BACKUP_BATTERY`** | String | No | Set to `TRUE` if your SPAN panel is connected to an integrated battery storage system (such as Tesla Powerwall or Enphase) to monitor backup battery State of Charge (`GV7`), or `FALSE` otherwise. |
 | **`POWER_THRESHOLD_WATTS`** | Float | No | Minimum wattage change required to trigger an update to IoX (default: `15.0` Watts). Serves as the absolute sensitivity floor for low loads. |
 | **`POWER_THRESHOLD_PCT`** | Float | No | Percentage variation threshold relative to the last reported power (default: `5.0`%). Prevents high-power continuous loads (such as EV chargers or HVAC pulling 5kW–10kW) from triggering updates on harmless $\pm 20$–$50$W line voltage noise. Set to `0` to disable percentage filtering. Trigger threshold: $\max(\text{POWER\_THRESHOLD\_WATTS}, |P_{\text{last}}| \times \frac{\text{POWER\_THRESHOLD\_PCT}}{100})$. |
+| **`ENERGY_THRESHOLD_WH`** | Float | No | Minimum energy change in Watt-hours required before updating energy drivers (`GV5`/`GV6` in kWh and `GV7`/`GV8`/Summary in Wh) on automatic updates (default: `10.0` Wh / `0.01` kWh). Set to `0` to disable energy deadband filtering. |
 | **`MIN_UPDATE_INTERVAL`** | Float | No | Minimum seconds between driver update dispatches per panel to protect the eisy event bus (default: `30.0` seconds). Updates arriving within this window are debounced and dispatched immediately when the timer expires. |
 | **`HEARTBEAT_INTERVAL_SECONDS`** | Float | No | Fallback telemetry refresh interval in seconds (default: `900.0` seconds / 15 minutes). Forces fresh telemetry updates if power fluctuations remain below the trigger thresholds. |
 
@@ -150,6 +151,7 @@ Created dynamically for every circuit breaker discovered on the panel:
 ## Polling & Self-Healing
 
 - **shortPoll (30s default)**: If MQTT streaming is active, redundant REST polling is suppressed; otherwise, updates panel, summary, and circuit breaker telemetry.
+- **Per-Driver Deduplication & Deadbands**: Automatic updates suppress unchanged driver values and apply per-driver deadbands (`POWER_THRESHOLD_WATTS`, `POWER_THRESHOLD_PCT`, and `ENERGY_THRESHOLD_WH`) across Panel, Summary, and Circuit nodes so unaffected breakers do not flood IoX. Transitions to/from `0 W` and discrete state changes always report immediately, and manual `UPDATE`/`QUERY` commands force a full refresh of all drivers and timestamps.
 - **longPoll (900s default)**: Recalculates 1-hour and 24-hour averages, persists historical accumulation windows (`accum_data_<IP>.json`) across restarts using thread-safe serialization, and checks for live node name updates.
 - **Dynamic Profile Provisioning**: Breaker names discovered at boot or on refresh are automatically published to IoX via PG3x `updateJsonProfile`, generating the enumerated UOM 25 editor `CIRCUIT_LIST` so the Admin Console displays human-readable names.
 - **Intelligent Node Name Synchronization**:

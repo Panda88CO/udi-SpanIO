@@ -210,9 +210,69 @@ def period2ISY(self, period):
     else:
         return (99) 
 
-def my_setDriver(self, key, value, Unit=None, force=False):
+def get_driver_thresholds(self):
+    """Returns (power_threshold_w, power_threshold_pct, energy_threshold_wh) from mqtt_manager."""
+    mgr = getattr(self, 'mqtt_manager', None)
+    if mgr is None:
+        sp = getattr(self, 'span_panel', None)
+        mgr = getattr(sp, 'mqtt_manager', None) if sp is not None else None
+    if mgr is not None:
+        return (
+            float(getattr(mgr, 'power_threshold_w', 15.0)),
+            float(getattr(mgr, 'power_threshold_pct', 5.0)),
+            float(getattr(mgr, 'energy_threshold_wh', 10.0)),
+        )
+    return (15.0, 5.0, 10.0)
+
+
+def my_setDriver(self, key, value, Unit=None, force=False, deadband_abs=None, deadband_pct=None):
+    """Set a Polyglot driver with unchanged-value deduplication and optional numeric deadband.
+
+    Returns True if the driver was sent to Polyglot/IoX, or False if suppressed.
+    When force=True, always sends the driver and updates the local cache.
+    """
     target = getattr(self, 'node', None) or self
     force_val = bool(force)
+
+    cache = getattr(self, '_last_reported_drivers', None)
+    if cache is None:
+        cache = {}
+        self._last_reported_drivers = cache
+
+    if value is None:
+        eff_val = 99
+        eff_uom = 25
+    else:
+        eff_val = value
+        eff_uom = Unit
+
+    if not force_val and key in cache:
+        prev_val, prev_uom = cache[key]
+        # 1. Exact value & UOM deduplication: never resend unchanged values
+        if prev_val == eff_val and prev_uom == eff_uom:
+            logging.debug(f'my_setDriver skip unchanged: {key}={eff_val} (uom={eff_uom})')
+            return False
+
+        # 2. Numeric change deadband (only when same UOM and numeric non-bool values)
+        if (
+            prev_uom == eff_uom
+            and isinstance(prev_val, (int, float)) and not isinstance(prev_val, bool)
+            and isinstance(eff_val, (int, float)) and not isinstance(eff_val, bool)
+            and ((deadband_abs is not None and deadband_abs > 0) or (deadband_pct is not None and deadband_pct > 0))
+        ):
+            # Always report transitions to/from zero (e.g., load turned on/off)
+            zero_transition = (prev_val == 0) != (eff_val == 0)
+            if not zero_transition:
+                pct_thresh = abs(prev_val) * (deadband_pct / 100.0) if (deadband_pct is not None and deadband_pct > 0) else 0.0
+                abs_thresh = float(deadband_abs) if (deadband_abs is not None and deadband_abs > 0) else 0.0
+                threshold = max(abs_thresh, pct_thresh)
+                if threshold > 0 and abs(eff_val - prev_val) < threshold:
+                    logging.debug(
+                        f'my_setDriver skip deadband: {key} {prev_val}->{eff_val} '
+                        f'(delta={abs(eff_val - prev_val):.3f} < thresh={threshold:.3f})'
+                    )
+                    return False
+
     logging.debug('my_setDriver : {} {} {} force={}'.format(key, value, Unit, force_val))
     if value is None:
         logging.debug('None value passed = seting 99, UOM 25')
@@ -222,6 +282,9 @@ def my_setDriver(self, key, value, Unit=None, force=False):
             target.setDriver(key, value, True, force_val, uom=Unit)
         else:
             target.setDriver(key, value, True, force_val)
+
+    cache[key] = (eff_val, eff_uom)
+    return True
 
 
 

@@ -13,7 +13,7 @@ except ImportError:
 
 
 class udiSpanCircuitNode(udi_interface.Node):
-    from  udiLib import openClose2ISY, priority2ISY, mask2key, bool2ISY, round2ISY, my_setDriver
+    from  udiLib import openClose2ISY, priority2ISY, mask2key, bool2ISY, round2ISY, my_setDriver, get_driver_thresholds
 
     def __init__(self, polyglot, primary, address, name, span_access, circuit):
         super().__init__(polyglot, primary, address, name)
@@ -54,48 +54,50 @@ class udiSpanCircuitNode(udi_interface.Node):
 
     def updateISYdrivers(self, force=False):
         logging.debug(f'SpanCircuit updateISYdrivers {self.name} force={force}')
+        pwr_w, pwr_pct, energy_wh = self.get_driver_thresholds()
+        energy_kwh = energy_wh / 1000.0
+
         pwr, pwr_time = self.span_panel.get_breaker_instant_power(self.circuit)
         pwr_val = round(-pwr, 1) if isinstance(pwr, (int, float)) else None
         if pwr_val == 0.0:
             pwr_val = 0.0
 
-        force_report = force or (pwr is not None)
-
-        self.my_setDriver('ST', pwr_val, 73, force=force_report)
-        self.my_setDriver('GV1', self.priority2ISY(self.span_panel.get_breaker_priority(self.circuit)), 25, force=force_report)
-        self.my_setDriver('GV2', self.openClose2ISY(self.span_panel.get_breaker_state(self.circuit)), 25, force=force_report)
-        if pwr_time is not None:
-            self.my_setDriver('GV4', pwr_time, 151, force=force_report)
+        pwr_changed = False
+        pwr_changed |= self.my_setDriver('ST', pwr_val, 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
+        pwr_changed |= self.my_setDriver('GV1', self.priority2ISY(self.span_panel.get_breaker_priority(self.circuit)), 25, force=force)
+        pwr_changed |= self.my_setDriver('GV2', self.openClose2ISY(self.span_panel.get_breaker_state(self.circuit)), 25, force=force)
+        if pwr_time is not None and (force or pwr_changed):
+            self.my_setDriver('GV4', pwr_time, 151, force=force)
 
         prod_wh, cons_wh, energy_time = self.span_panel.get_breaker_energy_info(self.circuit)
-        force_energy = force or (energy_time is not None)
+        energy_changed = False
 
         # GV5: Imported (consumed) energy in kWh
         if isinstance(cons_wh, (int, float)):
-            self.my_setDriver('GV5', round(cons_wh / 1000.0, 3), 33, force=force_energy)
+            energy_changed |= self.my_setDriver('GV5', round(cons_wh / 1000.0, 3), 33, force=force, deadband_abs=energy_kwh)
         else:
-            self.my_setDriver('GV5', None, 25, force=force_energy)
+            energy_changed |= self.my_setDriver('GV5', None, 25, force=force)
 
         # GV6: Exported (produced) energy in kWh
         if isinstance(prod_wh, (int, float)):
-            self.my_setDriver('GV6', round(prod_wh / 1000.0, 3), 33, force=force_energy)
+            energy_changed |= self.my_setDriver('GV6', round(prod_wh / 1000.0, 3), 33, force=force, deadband_abs=energy_kwh)
         else:
-            self.my_setDriver('GV6', None, 25, force=force_energy)
+            energy_changed |= self.my_setDriver('GV6', None, 25, force=force)
 
         producedWh, consumerWh = self.span_panel.get1HourAverage(self.circuit)
         if isinstance(producedWh, (int, float)) and isinstance(consumerWh, (int, float)):            
-            self.my_setDriver('GV7', -round((producedWh - consumerWh), 1), 119, force=force_energy)
+            energy_changed |= self.my_setDriver('GV7', -round((producedWh - consumerWh), 1), 119, force=force, deadband_abs=energy_wh)
         else:
-            self.my_setDriver('GV7', None, 25, force=force_energy)
+            energy_changed |= self.my_setDriver('GV7', None, 25, force=force)
 
         producedWh, consumerWh = self.span_panel.get24HourAverage(self.circuit)   
         if isinstance(producedWh, (int, float)) and isinstance(consumerWh, (int, float)):                                  
-            self.my_setDriver('GV8', -round((producedWh - consumerWh), 1), 119, force=force_energy) 
+            energy_changed |= self.my_setDriver('GV8', -round((producedWh - consumerWh), 1), 119, force=force, deadband_abs=energy_wh) 
         else:
-            self.my_setDriver('GV8', None, 25, force=force_energy)           
+            energy_changed |= self.my_setDriver('GV8', None, 25, force=force)           
 
-        if energy_time is not None:
-            self.my_setDriver('GV9', energy_time, 151, force=force_energy)  
+        if energy_time is not None and (force or energy_changed):
+            self.my_setDriver('GV9', energy_time, 151, force=force)  
 
     def runCmd(self, command):
         logging.debug(f'UI Call runCmd received on circuit {self.name} ({self.address}): {command}')

@@ -21,7 +21,7 @@ except ImportError:
     logging.basicConfig(level=30)
 
 
-VERSION = '1.1.5'
+VERSION = '1.1.6'
 
 
 def _get_span_api_version() -> str:
@@ -318,12 +318,23 @@ class SPANController(udi_interface.Node):
             self.customParameters['HEARTBEAT_INTERVAL_SECONDS'] = '900'
             hb_int = 900.0
 
+        if 'ENERGY_THRESHOLD_WH' in self.customParameters:
+            try:
+                energy_wh = max(0.0, float(self.customParameters['ENERGY_THRESHOLD_WH']))
+            except (ValueError, TypeError):
+                energy_wh = 10.0
+                logging.warning(f"Invalid ENERGY_THRESHOLD_WH '{self.customParameters['ENERGY_THRESHOLD_WH']}', defaulting to 10.0")
+        else:
+            self.customParameters['ENERGY_THRESHOLD_WH'] = '10'
+            energy_wh = 10.0
+
         if hasattr(self, 'mqtt_manager') and self.mqtt_manager:
             self.mqtt_manager.update_throttling_config(
                 min_update_interval=min_int,
                 power_threshold_w=pwr_thresh,
                 power_threshold_pct=pwr_pct,
                 heartbeat_interval=hb_int,
+                energy_threshold_wh=energy_wh,
             )
 
         logging.debug('customParamsHandler finish ')

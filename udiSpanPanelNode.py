@@ -17,7 +17,7 @@ except ImportError:
 
 
 class udiSpanPanelNode(udi_interface.Node):
-    from  udiLib import node_queue, wait_for_node_done, openClose2ISY, priority2ISY, mask2key, bool2ISY, round2ISY, my_setDriver, gridState2ISY, gridStatus2ISY, SpanNodeNameManager
+    from  udiLib import node_queue, wait_for_node_done, openClose2ISY, priority2ISY, mask2key, bool2ISY, round2ISY, my_setDriver, gridState2ISY, gridStatus2ISY, SpanNodeNameManager, get_driver_thresholds
 
     def __init__(self, polyglot, primary, address, name, span_ipadr, token, battery, passphrase=None, mqtt_manager=None, name_manager=None, rename_needed=False, controller=None):
         super().__init__(polyglot, primary, address, name)
@@ -134,7 +134,7 @@ class udiSpanPanelNode(udi_interface.Node):
         try:
             updater = getattr(self.poly, 'updateJsonProfile', None)
             if callable(updater) and self.index_name_map:
-                payload = dynamic_profile_payload('1.1.5', self.index_name_map)
+                payload = dynamic_profile_payload('1.1.6', self.index_name_map)
                 updater(payload)
                 logging.info(f'Published dynamic CIRCUIT_LIST profile for {len(self.index_name_map)} circuits')
         except Exception as e:
@@ -262,11 +262,11 @@ class udiSpanPanelNode(udi_interface.Node):
             logging.debug(f'shortPoll: MQTT active on {self.span_ipadr}, skipping REST poll')
             return
         self.update_critical_data()
-        self.updateISYdrivers(force=True)
+        self.updateISYdrivers(force=False)
         if self.summary_node:
-            self.summary_node.updateISYdrivers(force=True)
+            self.summary_node.updateISYdrivers(force=False)
         for circuit_node in self.circuit_access.values():
-            circuit_node.updateISYdrivers(force=True)
+            circuit_node.updateISYdrivers(force=False)
 
     def longPoll(self):
         logging.debug(f'longPoll {self.span_ipadr}')
@@ -281,11 +281,11 @@ class udiSpanPanelNode(udi_interface.Node):
             return
         self.update_data()
         self.check_node_names()
-        self.updateISYdrivers(force=True)
+        self.updateISYdrivers(force=False)
         if self.summary_node:
-            self.summary_node.updateISYdrivers(force=True)
+            self.summary_node.updateISYdrivers(force=False)
         for circuit_node in self.circuit_access.values():
-            circuit_node.updateISYdrivers(force=True)
+            circuit_node.updateISYdrivers(force=False)
 
     def check_node_names(self):
         """Checks for name updates from API or PG3x database."""
@@ -405,42 +405,46 @@ class udiSpanPanelNode(udi_interface.Node):
         if not hasattr(self, 'span_panel') or self.span_panel is None:
             logging.warning(f'updateISYdrivers called on {self.name} before span_panel initialized')
             return
+        pwr_w, pwr_pct, _ = self.get_driver_thresholds()
+        changed = False
+
         grid_pwr = self.span_panel.get_instant_grid_power()
-        self.my_setDriver('ST', round(grid_pwr, 1) if isinstance(grid_pwr, (int, float)) else None, 73, force=force)
-        self.my_setDriver('GV0', self.openClose2ISY(self.span_panel.get_panel_door_state()), 25, force=force)
-        self.my_setDriver('GV1', self.openClose2ISY(self.span_panel.get_main_panel_breaker_state()), 25, force=force)
+        changed |= self.my_setDriver('ST', round(grid_pwr, 1) if isinstance(grid_pwr, (int, float)) else None, 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
+        changed |= self.my_setDriver('GV0', self.openClose2ISY(self.span_panel.get_panel_door_state()), 25, force=force)
+        changed |= self.my_setDriver('GV1', self.openClose2ISY(self.span_panel.get_main_panel_breaker_state()), 25, force=force)
         ft_pwr = self.span_panel.get_feedthrough_power()
-        self.my_setDriver('GV2', round(ft_pwr, 1) if isinstance(ft_pwr, (int, float)) else None, 73, force=force)
-        self.my_setDriver('GV3', self.gridState2ISY(self.span_panel.get_grid_state()), 25, force=force)
-        self.my_setDriver('GV4', self.gridStatus2ISY(self.span_panel.get_dms_state()), 25, force=force)
-        panel_time = self.span_panel.get_panel_update_time()
-        if panel_time is not None:
-            self.my_setDriver('GV5', panel_time, 151, force=force)
+        changed |= self.my_setDriver('GV2', round(ft_pwr, 1) if isinstance(ft_pwr, (int, float)) else None, 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
+        changed |= self.my_setDriver('GV3', self.gridState2ISY(self.span_panel.get_grid_state()), 25, force=force)
+        changed |= self.my_setDriver('GV4', self.gridStatus2ISY(self.span_panel.get_dms_state()), 25, force=force)
         if self.battery_backup:
             bat = self.span_panel.get_battery_percentage()
-            self.my_setDriver('GV7', int(bat) if isinstance(bat, (int, float)) else None, 51, force=force)   
+            changed |= self.my_setDriver('GV7', int(bat) if isinstance(bat, (int, float)) else None, 51, force=force)   
         else:
-            self.my_setDriver('GV7', None, 25, force=force)
+            changed |= self.my_setDriver('GV7', None, 25, force=force)
 
         # Sub-system power flows (Watts, UOM 73)
         pv_pwr = self.span_panel.get_power_flow_pv()
-        self.my_setDriver('GV8', round(pv_pwr, 1) if isinstance(pv_pwr, (int, float)) else None, 73, force=force)
+        changed |= self.my_setDriver('GV8', round(pv_pwr, 1) if isinstance(pv_pwr, (int, float)) else None, 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
         bat_pwr = self.span_panel.get_power_flow_battery()
-        self.my_setDriver('GV9', round(bat_pwr, 1) if isinstance(bat_pwr, (int, float)) else None, 73, force=force)
+        changed |= self.my_setDriver('GV9', round(bat_pwr, 1) if isinstance(bat_pwr, (int, float)) else None, 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
         grid_flow = self.span_panel.get_power_flow_grid()
-        self.my_setDriver('GV10', round(grid_flow, 1) if isinstance(grid_flow, (int, float)) else None, 73, force=force)
+        changed |= self.my_setDriver('GV10', round(grid_flow, 1) if isinstance(grid_flow, (int, float)) else None, 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
         site_flow = self.span_panel.get_power_flow_site()
-        self.my_setDriver('GV11', round(site_flow, 1) if isinstance(site_flow, (int, float)) else None, 73, force=force)
+        changed |= self.my_setDriver('GV11', round(site_flow, 1) if isinstance(site_flow, (int, float)) else None, 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
 
         # Backup run-time forecasts and load shedding policies
         shed_rem = self.span_panel.get_shed_total_time_remaining()
-        self.my_setDriver('GV12', shed_rem if isinstance(shed_rem, int) else None, 44, force=force)
+        changed |= self.my_setDriver('GV12', shed_rem if isinstance(shed_rem, int) else None, 44, force=force)
         shed_next = self.span_panel.get_shed_time_to_priority_shed()
-        self.my_setDriver('GV13', shed_next if isinstance(shed_next, int) else None, 44, force=force)
+        changed |= self.my_setDriver('GV13', shed_next if isinstance(shed_next, int) else None, 44, force=force)
         shed_th = self.span_panel.get_shed_soc_threshold_shed()
-        self.my_setDriver('GV14', shed_th if isinstance(shed_th, int) else None, 51, force=force)
+        changed |= self.my_setDriver('GV14', shed_th if isinstance(shed_th, int) else None, 51, force=force)
         rel_th = self.span_panel.get_shed_soc_threshold_release()
-        self.my_setDriver('GV15', rel_th if isinstance(rel_th, int) else None, 51, force=force)
+        changed |= self.my_setDriver('GV15', rel_th if isinstance(rel_th, int) else None, 51, force=force)
+
+        panel_time = self.span_panel.get_panel_update_time()
+        if panel_time is not None and (force or changed):
+            self.my_setDriver('GV5', panel_time, 151, force=force)
 
     def runCmd(self, command):
         logging.debug(f'UI Call runCmd received on panel {self.name} ({self.address}): command={command}')

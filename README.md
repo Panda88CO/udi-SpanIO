@@ -85,6 +85,7 @@ In the Polyglot Dashboard under **Configuration**, configure the following param
 | `BACKUP_BATTERY` | String | No | Set to `TRUE` if you have an integrated home battery backup system (e.g. Tesla Powerwall, Enphase) connected to the SPAN panel to report State of Charge (SOC %), or `FALSE` otherwise. |
 | `POWER_THRESHOLD_WATTS` | Float | No | Minimum wattage delta required to trigger an update to IoX (default: `15.0` Watts). Absolute floor for low power circuits. |
 | `POWER_THRESHOLD_PCT` | Float | No | Percentage variation threshold relative to the last reported power (default: `5.0`%). Prevents high-load fluctuations ($\pm 20$–$50\text{W}$) on large consumers (EV chargers, heat pumps) from flooding IoX. Trigger threshold: $\max(\text{POWER\_THRESHOLD\_WATTS}, |P_{\text{last}}| \times \frac{\text{POWER\_THRESHOLD\_PCT}}{100})$. |
+| `ENERGY_THRESHOLD_WH` | Float | No | Minimum energy change in Watt-hours required before updating energy drivers (`GV5`/`GV6` in kWh and `GV7`/`GV8`/Summary in Wh) on automatic updates (default: `10.0` Wh / `0.01` kWh). Set to `0` to disable energy deadband filtering. |
 | `MIN_UPDATE_INTERVAL` | Float | No | Minimum seconds between driver update dispatches per panel to protect the eisy event bus (default: `30.0` seconds). Changes within the window are debounced and dispatched immediately when the timer expires. |
 | `HEARTBEAT_INTERVAL_SECONDS` | Float | No | Fallback telemetry refresh interval in seconds (default: `900.0` seconds / 15 minutes). Forces fresh telemetry updates if power fluctuations remain below trigger thresholds. |
 
@@ -126,5 +127,6 @@ If no passphrase is provided:
 - **Controller Heartbeat**: Single pulsed signal on short poll (sends `DON`, waits 5 seconds, sends `DOF`) without blocking the event loop.
 - **shortPoll** (default 30s): When MQTT is active, redundant REST polling is suppressed; otherwise, polls panel telemetry, summary, and all circuit breakers.
 - **longPoll** (default 900s): Persists historical accumulation windows (`accum_data_<IP>.json`) across restarts using thread-safe snapshot serialization, checks for node name changes, and validates health.
-- **Timestamp Accuracy**: Timestamps (`GV5`, `GV4`, `GV9`, `GV20`) only advance when fresh, valid telemetry is received.
+- **Timestamp Accuracy**: Timestamps (`GV5`, `GV4`, `GV9`, `GV20`) only advance when fresh, valid telemetry triggers an actual driver update (or on manual `UPDATE`/`QUERY`).
+- **Per-Driver Deadband & Unchanged Suppression**: During automatic MQTT updates and polling, unchanged driver values are suppressed and minor power/energy jitter below `POWER_THRESHOLD_WATTS`/`POWER_THRESHOLD_PCT` or `ENERGY_THRESHOLD_WH` is filtered per node (transitions to/from `0 W` and discrete state changes always report immediately, and manual `UPDATE`/`QUERY` commands force a full refresh).
 - **Node Name Persistence**: Stored mappings (`customData['node_name_map']` and `node_names.json`) ensure custom IoX names are preserved across reboots, while new names from the SPAN API automatically trigger live updates.

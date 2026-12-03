@@ -115,11 +115,13 @@ class SpanMqttManager:
         power_threshold_w: float = 15.0,
         power_threshold_pct: float = 5.0,
         heartbeat_interval: float = 900.0,
+        energy_threshold_wh: float = 10.0,
     ):
         self.min_update_interval = min_update_interval
         self.power_threshold_w = power_threshold_w
         self.power_threshold_pct = power_threshold_pct
         self.heartbeat_interval = heartbeat_interval
+        self.energy_threshold_wh = energy_threshold_wh
 
         self.panels: Dict[str, PanelStreamState] = {}
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -393,6 +395,7 @@ class SpanMqttManager:
         power_threshold_w: Optional[float] = None,
         power_threshold_pct: Optional[float] = None,
         heartbeat_interval: Optional[float] = None,
+        energy_threshold_wh: Optional[float] = None,
     ) -> None:
         """Dynamically update throttling parameters at runtime."""
         with self._lock:
@@ -404,12 +407,15 @@ class SpanMqttManager:
                 self.power_threshold_pct = max(0.0, float(power_threshold_pct))
             if heartbeat_interval is not None:
                 self.heartbeat_interval = max(30.0, float(heartbeat_interval))
+            if energy_threshold_wh is not None:
+                self.energy_threshold_wh = max(0.0, float(energy_threshold_wh))
 
             LOGGER.info(
                 f'SpanMqttManager throttling updated: '
                 f'min_update_interval={self.min_update_interval}s, '
                 f'power_threshold_w={self.power_threshold_w}W, '
                 f'power_threshold_pct={self.power_threshold_pct}%, '
+                f'energy_threshold_wh={self.energy_threshold_wh}Wh, '
                 f'heartbeat_interval={self.heartbeat_interval}s'
             )
 

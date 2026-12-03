@@ -26,7 +26,7 @@ except ImportError:
 
 
 class udiSpanSummaryNode(udi_interface.Node):
-    from udiLib import node_queue, wait_for_node_done, my_setDriver
+    from udiLib import node_queue, wait_for_node_done, my_setDriver, get_driver_thresholds
 
     def __init__(self, polyglot, primary, address, name, span_panel, circuit_index_map: Optional[Dict[str, int]] = None, rename_needed: bool = False):
         super().__init__(polyglot, primary, address, name)
@@ -152,20 +152,23 @@ class udiSpanSummaryNode(udi_interface.Node):
         if not summary:
             return
 
+        pwr_w, pwr_pct, energy_wh = self.get_driver_thresholds()
+        changed = False
+
         # ST: Instantaneous Total Consumption (W)
-        self.my_setDriver('ST', round(summary['total_instant_w'], 1), 73, force=force)
+        changed |= self.my_setDriver('ST', round(summary['total_instant_w'], 1), 73, force=force, deadband_abs=pwr_w, deadband_pct=pwr_pct)
 
         # GV0: Total Energy Last 1 Hour (Wh)
         if summary['total_hour_wh'] is not None:
-            self.my_setDriver('GV0', round(summary['total_hour_wh'], 1), 119, force=force)
+            changed |= self.my_setDriver('GV0', round(summary['total_hour_wh'], 1), 119, force=force, deadband_abs=energy_wh)
         else:
-            self.my_setDriver('GV0', None, 25, force=force)
+            changed |= self.my_setDriver('GV0', None, 25, force=force)
 
         # GV1: Total Energy Last 1 Day (Wh)
         if summary['total_day_wh'] is not None:
-            self.my_setDriver('GV1', round(summary['total_day_wh'], 1), 119, force=force)
+            changed |= self.my_setDriver('GV1', round(summary['total_day_wh'], 1), 119, force=force, deadband_abs=energy_wh)
         else:
-            self.my_setDriver('GV1', None, 25, force=force)
+            changed |= self.my_setDriver('GV1', None, 25, force=force)
 
         # Helper to unpack top 3
         def get_top_rank(rank_list: List[Tuple[str, float]], rank_idx: int) -> Tuple[int, float]:
@@ -180,39 +183,49 @@ class udiSpanSummaryNode(udi_interface.Node):
         idx2, pwr2 = get_top_rank(summary['top_instant'], 1)
         idx3, pwr3 = get_top_rank(summary['top_instant'], 2)
 
-        self.my_setDriver('GV2', idx1, 25, force=force)
-        self.my_setDriver('GV3', pwr1, 73, force=force)
-        self.my_setDriver('GV4', idx2, 25, force=force)
-        self.my_setDriver('GV5', pwr2, 73, force=force)
-        self.my_setDriver('GV6', idx3, 25, force=force)
-        self.my_setDriver('GV7', pwr3, 73, force=force)
+        c1 = self.my_setDriver('GV2', idx1, 25, force=force)
+        changed |= c1
+        changed |= self.my_setDriver('GV3', pwr1, 73, force=force or c1, deadband_abs=pwr_w, deadband_pct=pwr_pct)
+        c2 = self.my_setDriver('GV4', idx2, 25, force=force)
+        changed |= c2
+        changed |= self.my_setDriver('GV5', pwr2, 73, force=force or c2, deadband_abs=pwr_w, deadband_pct=pwr_pct)
+        c3 = self.my_setDriver('GV6', idx3, 25, force=force)
+        changed |= c3
+        changed |= self.my_setDriver('GV7', pwr3, 73, force=force or c3, deadband_abs=pwr_w, deadband_pct=pwr_pct)
 
         # Top 3 1-Hour Energy Consumers
         idx_h1, e_h1 = get_top_rank(summary['top_hour'], 0)
         idx_h2, e_h2 = get_top_rank(summary['top_hour'], 1)
         idx_h3, e_h3 = get_top_rank(summary['top_hour'], 2)
 
-        self.my_setDriver('GV8', idx_h1, 25, force=force)
-        self.my_setDriver('GV9', e_h1, 119, force=force)
-        self.my_setDriver('GV10', idx_h2, 25, force=force)
-        self.my_setDriver('GV11', e_h2, 119, force=force)
-        self.my_setDriver('GV12', idx_h3, 25, force=force)
-        self.my_setDriver('GV13', e_h3, 119, force=force)
+        ch1 = self.my_setDriver('GV8', idx_h1, 25, force=force)
+        changed |= ch1
+        changed |= self.my_setDriver('GV9', e_h1, 119, force=force or ch1, deadband_abs=energy_wh)
+        ch2 = self.my_setDriver('GV10', idx_h2, 25, force=force)
+        changed |= ch2
+        changed |= self.my_setDriver('GV11', e_h2, 119, force=force or ch2, deadband_abs=energy_wh)
+        ch3 = self.my_setDriver('GV12', idx_h3, 25, force=force)
+        changed |= ch3
+        changed |= self.my_setDriver('GV13', e_h3, 119, force=force or ch3, deadband_abs=energy_wh)
 
         # Top 3 1-Day Energy Consumers
         idx_d1, e_d1 = get_top_rank(summary['top_day'], 0)
         idx_d2, e_d2 = get_top_rank(summary['top_day'], 1)
         idx_d3, e_d3 = get_top_rank(summary['top_day'], 2)
 
-        self.my_setDriver('GV14', idx_d1, 25, force=force)
-        self.my_setDriver('GV15', e_d1, 119, force=force)
-        self.my_setDriver('GV16', idx_d2, 25, force=force)
-        self.my_setDriver('GV17', e_d2, 119, force=force)
-        self.my_setDriver('GV18', idx_d3, 25, force=force)
-        self.my_setDriver('GV19', e_d3, 119, force=force)
+        cd1 = self.my_setDriver('GV14', idx_d1, 25, force=force)
+        changed |= cd1
+        changed |= self.my_setDriver('GV15', e_d1, 119, force=force or cd1, deadband_abs=energy_wh)
+        cd2 = self.my_setDriver('GV16', idx_d2, 25, force=force)
+        changed |= cd2
+        changed |= self.my_setDriver('GV17', e_d2, 119, force=force or cd2, deadband_abs=energy_wh)
+        cd3 = self.my_setDriver('GV18', idx_d3, 25, force=force)
+        changed |= cd3
+        changed |= self.my_setDriver('GV19', e_d3, 119, force=force or cd3, deadband_abs=energy_wh)
 
-        # GV20: Summary Update Time
-        self.my_setDriver('GV20', summary['update_time'], 151, force=force)
+        # GV20: Summary Update Time (only advance when summary values actually updated)
+        if force or changed:
+            self.my_setDriver('GV20', summary['update_time'], 151, force=force)
 
     def ISYupdate(self, command=None):
         logging.info(f'ISYupdate called for summary {self.name}')

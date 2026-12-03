@@ -4,6 +4,7 @@ import traceback
 import requests
 import json
 import threading
+from importlib import metadata as importlib_metadata
 
 from udiSpanPanelNode import udiSpanPanelNode
 from SpanMqttManager import SpanMqttManager
@@ -20,7 +21,16 @@ except ImportError:
     logging.basicConfig(level=30)
 
 
-VERSION = '1.1.4'
+VERSION = '1.1.5'
+
+
+def _get_span_api_version() -> str:
+    try:
+        return importlib_metadata.version('span-panel-api')
+    except Exception:
+        return 'not installed'
+
+
 class SPANController(udi_interface.Node):
     from  udiLib import node_queue, wait_for_node_done, random_string, mask2key, heartbeat, bool2ISY, my_setDriver
 
@@ -361,7 +371,7 @@ class SPANController(udi_interface.Node):
     def start(self):
         site_string = ''
         assigned_addresses = ['controller']
-        logging.debug('start SPAN')
+        logging.info(f'=== Starting udi-SpanIO v{VERSION} (span-panel-api: {_get_span_api_version()}) ===')
         while not self.customParam_done or not self.config_done:
             logging.info('Waiting for node to initialize')
             #logging.debug(' 1 2: {} {}'.format(self.customParam_done , self.config_done))
@@ -522,7 +532,7 @@ class SPANController(udi_interface.Node):
 
 if __name__ == "__main__":
     try:
-        logging.info(f'Starting SpanIO Power Panel Controller version {VERSION}')
+        logging.info(f'=== Starting udi-SpanIO Power Panel Controller v{VERSION} (span-panel-api: {_get_span_api_version()}) ===')
         polyglot = udi_interface.Interface([])
         polyglot.start(VERSION)
         #polyglot.updateProfile()
